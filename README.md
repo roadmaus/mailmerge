@@ -124,3 +124,8 @@ pushed; see [docs/AUTO_UPDATE.md](docs/AUTO_UPDATE.md).
 
 Never commit real contact data. Exports and databases belong outside the
 repository; spreadsheet, CSV and SQLite files are ignored by git.
+
+## License
+
+[MIT](LICENSE). The franking marks in `public/frankierwelle/` are Deutsche
+Post material and are not covered by this license.
