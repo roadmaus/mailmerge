@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Mail Merge Icon">
+</p>
+
 # Mail Merge
 
 Adressverwaltung für Vereine: Mitglieder und Kontakte pflegen, Briefe, Umschläge
