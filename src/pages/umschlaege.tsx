@@ -16,6 +16,9 @@ import { LABEL_FORMATS, getLabelFormat, isLabelFormat } from '@/lib/label-format
 import { uiDe } from '@/lib/i18n_de'
 import { BatchPrintDialog } from '@/components/envelope/batch-print-dialog'
 import { LabelPrintDialog } from '@/components/label/label-print-dialog'
+import { LETTER_FORMAT } from '@/lib/letter-formats'
+import { LetterCardPreview } from '@/components/letter/letter-card-preview'
+import { LetterPrintDialog } from '@/components/letter/letter-print-dialog'
 import { LabelCardPreview } from '@/components/label/label-card-preview'
 import { save, open as dialogOpen } from '@tauri-apps/plugin-dialog'
 import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs'
@@ -47,6 +50,7 @@ export default function UmschlaegePage() {
   const [newFormat, setNewFormat] = useState('din_lang')
   const [deleteTarget, setDeleteTarget] = useState<EnvelopeTemplateSummary | null>(null)
   const [printTemplateId, setPrintTemplateId] = useState<string | null>(null)
+  const [printLetterTemplateId, setPrintLetterTemplateId] = useState<string | null>(null)
   const [dupTarget, setDupTarget] = useState<EnvelopeTemplateSummary | null>(null)
   const [dupName, setDupName] = useState('')
   const [dupFormat, setDupFormat] = useState('din_lang')
@@ -371,15 +375,23 @@ export default function UmschlaegePage() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
                     <DropdownMenuItem onClick={() => navigate(`/briefe/${tpl.id}`)}>{tB.bearbeiten}</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setPrintLetterTemplateId(tpl.id)}>
+                      <Printer className="h-4 w-4 mr-2" />
+                      {tB.drucken}
+                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => { setDupLetterTarget(tpl); setDupLetterName(`${tpl.name} (Kopie)`) }}>{tB.duplizieren}</DropdownMenuItem>
                     <DropdownMenuItem className="text-destructive" onClick={() => setDeleteLetterTarget(tpl)}>{tB.loeschen}</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </CardHeader>
-              <CardContent>
-                <p className="text-[10px] text-muted-foreground/70">
-                  {new Date(tpl.updatedAt).toLocaleDateString('de-DE')}
-                </p>
+              <CardContent className="space-y-2">
+                <LetterCardPreview templateId={tpl.id} />
+                <div>
+                  <p className="text-xs text-muted-foreground">{LETTER_FORMAT.name}</p>
+                  <p className="text-[10px] text-muted-foreground/70 mt-1">
+                    {new Date(tpl.updatedAt).toLocaleDateString('de-DE')}
+                  </p>
+                </div>
               </CardContent>
             </Card>
           ))}
@@ -429,6 +441,12 @@ export default function UmschlaegePage() {
         open={!!printLabelTemplateId}
         onOpenChange={(open) => { if (!open) setPrintLabelTemplateId(null) }}
         preselectedTemplateId={printLabelTemplateId ?? undefined}
+      />
+
+      <LetterPrintDialog
+        open={!!printLetterTemplateId}
+        onOpenChange={(open) => { if (!open) setPrintLetterTemplateId(null) }}
+        templateId={printLetterTemplateId ?? undefined}
       />
 
       {/* Label create dialog */}

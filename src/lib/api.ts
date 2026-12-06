@@ -832,3 +832,8 @@ export async function getPrinterOptions(printer: string) {
 export async function printEnvelopePdf(fileName: string, printer: string, shortMm: number, longMm: number, inputSlot: string | null) {
   return invoke<string>('print_envelope_pdf', { fileName, printer, shortMm, longMm, inputSlot })
 }
+
+/** Print a PDF of A4 letters from the app data directory, single-sided and unscaled. */
+export async function printLetterPdf(fileName: string, printer: string, inputSlot: string | null) {
+  return invoke<void>('print_letter_pdf', { fileName, printer, inputSlot })
+}

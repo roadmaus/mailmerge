@@ -4800,6 +4800,7 @@ pub fn run() {
       printing::list_printers,
       printing::get_printer_options,
       printing::print_envelope_pdf,
+      printing::print_letter_pdf,
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");

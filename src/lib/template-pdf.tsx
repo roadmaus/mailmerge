@@ -98,6 +98,15 @@ async function resolveAllImages(elements: TemplateElement[]): Promise<Map<string
   return resolved
 }
 
+/** Polyfill Buffer, which @react-pdf/renderer needs in the browser. */
+export async function ensurePdfRuntime(): Promise<void> {
+  const globalWithBuffer = globalThis as typeof globalThis & { Buffer?: unknown }
+  if (typeof globalWithBuffer.Buffer === 'undefined') {
+    const { Buffer } = await import('buffer/')
+    globalWithBuffer.Buffer = Buffer
+  }
+}
+
 /**
  * Prepare a template's elements for PDF rendering:
  * - polyfill Buffer (required by @react-pdf/renderer in the browser)
@@ -108,11 +117,7 @@ export async function prepareElementsForPdf(
   inputElements: TemplateElement[],
 ): Promise<{ elements: TemplateElement[]; resolvedImages: Map<string, string> }> {
   let elements = [...inputElements]
-  const globalWithBuffer = globalThis as typeof globalThis & { Buffer?: unknown }
-  if (typeof globalWithBuffer.Buffer === 'undefined') {
-    const { Buffer } = await import('buffer/')
-    globalWithBuffer.Buffer = Buffer
-  }
+  await ensurePdfRuntime()
 
   // Ensure all custom fonts are registered (cached — no-op if already loaded)
   const failedFonts = await ensureFontsForElements(elements)

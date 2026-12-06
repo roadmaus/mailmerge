@@ -1,7 +1,8 @@
-//! Direct envelope printing through the system print service (CUPS, macOS).
+//! Direct printing of envelopes and letters through the system print service (CUPS, macOS).
 //!
 //! Opening the PDF in a viewer leaves paper size and scaling to the print dialog, which
-//! defaults to A4. Sending the job ourselves lets us request the exact envelope size.
+//! defaults to A4. Sending the job ourselves lets us request the exact paper size, the
+//! tray, and (for letters) one sheet per recipient.
 
 use serde::Serialize;
 use std::process::Command;
@@ -128,6 +129,55 @@ pub async fn get_printer_options(printer: String) -> Result<PrinterOptions, Stri
   })
 }
 
+/// Resolve a PDF the frontend wrote into the app data directory.
+fn app_data_pdf(app: &tauri::AppHandle, file_name: &str) -> Result<std::path::PathBuf, String> {
+  if file_name.contains(['/', '\\']) || file_name.contains("..") || !file_name.ends_with(".pdf") {
+    return Err("Ungültiger Dateiname.".to_string());
+  }
+  let path = app
+    .path()
+    .app_data_dir()
+    .map_err(|e| format!("App-Datenverzeichnis nicht verfügbar: {e}"))?
+    .join(file_name);
+  if !path.is_file() {
+    return Err("PDF-Datei nicht gefunden.".to_string());
+  }
+  Ok(path)
+}
+
+type PpdOptions = Vec<(String, Vec<String>, Option<String>)>;
+
+fn option_values<'a>(options: &'a PpdOptions, key: &str) -> &'a [String] {
+  options.iter().find(|(k, _, _)| k == key).map(|(_, v, _)| v.as_slice()).unwrap_or(&[])
+}
+
+/// Send `path` to `printer` with the given `-o` options, optionally from a specific tray.
+fn send_job(
+  printer: &str,
+  options: &PpdOptions,
+  mut job_options: Vec<String>,
+  input_slot: Option<String>,
+  path: &std::path::Path,
+) -> Result<(), String> {
+  if let Some(slot) = input_slot.filter(|s| !s.is_empty()) {
+    if !option_values(options, "InputSlot").contains(&slot) {
+      return Err(format!("Unbekanntes Papierfach: {slot}"));
+    }
+    job_options.push(format!("InputSlot={slot}"));
+  }
+  let mut args: Vec<String> = vec!["-d".into(), printer.to_string()];
+  for option in job_options {
+    args.push("-o".into());
+    args.push(option);
+  }
+  args.push("--".into());
+  args.push(path.to_string_lossy().into_owned());
+
+  let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+  run("lp", &arg_refs).map_err(|e| format!("Druckauftrag fehlgeschlagen: {e}"))?;
+  Ok(())
+}
+
 /// Print a PDF from the app data directory on envelopes of the given size.
 /// The PDF pages must already be in feed orientation (`short_mm` wide, `long_mm` high).
 /// Returns the driver's media name that was requested.
@@ -140,53 +190,47 @@ pub async fn print_envelope_pdf(
   long_mm: u32,
   input_slot: Option<String>,
 ) -> Result<String, String> {
-  if file_name.contains(['/', '\\']) || file_name.contains("..") || !file_name.ends_with(".pdf") {
-    return Err("Ungültiger Dateiname.".to_string());
-  }
-  let path = app
-    .path()
-    .app_data_dir()
-    .map_err(|e| format!("App-Datenverzeichnis nicht verfügbar: {e}"))?
-    .join(&file_name);
-  if !path.is_file() {
-    return Err("PDF-Datei nicht gefunden.".to_string());
-  }
+  let path = app_data_pdf(&app, &file_name)?;
   if !printer_names()?.contains(&printer) {
     return Err(format!("Unbekannter Drucker: {printer}"));
   }
 
   let options = printer_ppd_options(&printer)?;
-  let values_of = |key: &str| -> &[String] {
-    options.iter().find(|(k, _, _)| k == key).map(|(_, v, _)| v.as_slice()).unwrap_or(&[])
-  };
-
-  let media = pick_media(values_of("PageSize"), short_mm, long_mm)?;
-  let mut args: Vec<String> = vec![
-    "-d".into(),
-    printer.clone(),
-    "-o".into(),
+  let media = pick_media(option_values(&options, "PageSize"), short_mm, long_mm)?;
+  let mut job_options = vec![
     format!("media={media}"),
     // Never scale: the PDF page is exactly the envelope.
-    "-o".into(),
-    "print-scaling=none".into(),
+    "print-scaling=none".to_string(),
   ];
-  if let Some(slot) = input_slot.filter(|s| !s.is_empty()) {
-    if !values_of("InputSlot").contains(&slot) {
-      return Err(format!("Unbekanntes Papierfach: {slot}"));
-    }
-    args.push("-o".into());
-    args.push(format!("InputSlot={slot}"));
+  if option_values(&options, "MediaType").iter().any(|v| v == "envelope") {
+    job_options.push("MediaType=envelope".to_string());
   }
-  if values_of("MediaType").iter().any(|v| v == "envelope") {
-    args.push("-o".into());
-    args.push("MediaType=envelope".into());
-  }
-  args.push("--".into());
-  args.push(path.to_string_lossy().into_owned());
-
-  let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-  run("lp", &arg_refs).map_err(|e| format!("Druckauftrag fehlgeschlagen: {e}"))?;
+  send_job(&printer, &options, job_options, input_slot, &path)?;
   Ok(media)
+}
+
+/// Print a PDF of A4 letters from the app data directory, unscaled and single-sided.
+#[tauri::command]
+pub async fn print_letter_pdf(
+  app: tauri::AppHandle,
+  file_name: String,
+  printer: String,
+  input_slot: Option<String>,
+) -> Result<(), String> {
+  let path = app_data_pdf(&app, &file_name)?;
+  if !printer_names()?.contains(&printer) {
+    return Err(format!("Unbekannter Drucker: {printer}"));
+  }
+
+  let options = printer_ppd_options(&printer)?;
+  let job_options = vec![
+    "media=A4".to_string(),
+    "print-scaling=none".to_string(),
+    // The PDF holds one letter after the other. On a printer that defaults to duplex,
+    // one recipient's letter would otherwise end up on the back of another's.
+    "sides=one-sided".to_string(),
+  ];
+  send_job(&printer, &options, job_options, input_slot, &path)
 }
 
 #[cfg(test)]

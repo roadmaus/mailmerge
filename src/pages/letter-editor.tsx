@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Maximize2, Printer, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowLeft, Eye, EyeOff, Maximize2, Printer, ZoomIn, ZoomOut } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useEditor, EditorContent } from '@tiptap/react'
@@ -14,7 +14,9 @@ import { Button } from '@/components/ui/button'
 import { LetterToolbar } from '@/components/letter/letter-toolbar'
 import { LetterPrintDialog } from '@/components/letter/letter-print-dialog'
 import { PlaceholderChip } from '@/extensions/placeholder-chip'
-import { LETTER_FORMAT, PLACEHOLDER_CHIP_LABELS, getDefaultLetterHtml } from '@/lib/letter-formats'
+import { LETTER_ADDRESS_WINDOW, LETTER_FOLD_MARKS, LETTER_FORMAT, PLACEHOLDER_CHIP_LABELS, getDefaultLetterHtml } from '@/lib/letter-formats'
+import { LETTER_STYLE } from '@/lib/letter-renderer'
+import { usePersistedState } from '@/lib/use-persisted-state'
 import { uiDe } from '@/lib/i18n_de'
 import {
   getLetterTemplate,
@@ -28,8 +30,42 @@ const t = uiDe.briefe
 // 1mm = 3.7795px at 96dpi
 const MM_TO_PX = 3.7795
 
+/** Largest zoom "fit" chooses: beyond this the text only gets bigger, not easier to write. */
+const FIT_MAX_ZOOM = 125
+
+const PAGE_W = LETTER_FORMAT.width * MM_TO_PX
+const PAGE_H = LETTER_FORMAT.height * MM_TO_PX
+const PADDING_V = LETTER_STYLE.paddingVerticalMm * MM_TO_PX
+/** Height of the text area of one printed page. */
+const PAGE_TEXT_H = PAGE_H - 2 * PADDING_V
+
 function clampZoom(z: number) {
   return Math.round(Math.min(Math.max(z, 25), 500))
+}
+
+/** Guides drawn over the page: the envelope window and the fold marks. Not printed. */
+function PageGuides() {
+  const w = LETTER_ADDRESS_WINDOW
+  return (
+    <>
+      <div
+        className="pointer-events-none absolute rounded-[3px] border border-dashed border-sky-500/70 bg-sky-500/5"
+        style={{ left: w.x * MM_TO_PX, top: w.y * MM_TO_PX, width: w.width * MM_TO_PX, height: w.height * MM_TO_PX }}
+      >
+        <span className="absolute -top-4 left-0 whitespace-nowrap text-[10px] leading-none text-sky-600">{t.anschriftFenster}</span>
+      </div>
+      {LETTER_FOLD_MARKS.map((mark) => (
+        <div
+          key={mark.y}
+          className="pointer-events-none absolute left-0 flex items-center gap-1"
+          style={{ top: mark.y * MM_TO_PX, transform: 'translateY(-50%)' }}
+        >
+          <span className="h-px w-5 bg-sky-500/70" />
+          <span className="text-[10px] leading-none text-sky-600">{t.falzmarke}</span>
+        </div>
+      ))}
+    </>
+  )
 }
 
 export default function LetterEditorPage() {
@@ -40,6 +76,10 @@ export default function LetterEditorPage() {
   const [systemFonts, setSystemFonts] = useState<string[]>([])
   const [showPrintDialog, setShowPrintDialog] = useState(false)
   const [printHtml, setPrintHtml] = useState('')
+  const [showGuides, setShowGuides] = usePersistedState('adressmanager.letter.guides', true)
+  const [isSaving, setIsSaving] = useState(false)
+  /** Height of the letter as laid out (unscaled px); grows past one page with the text. */
+  const [contentH, setContentH] = useState(PAGE_H)
   const [zoom, setZoom] = useState(() => {
     if (!id) return 100
     const stored = localStorage.getItem(`letter-zoom-${id}`)
@@ -52,6 +92,7 @@ export default function LetterEditorPage() {
 
   const format = LETTER_FORMAT
   const containerRef = useRef<HTMLDivElement>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
   const scale = zoom / 100
 
   const editor = useEditor({
@@ -70,7 +111,7 @@ export default function LetterEditorPage() {
     editorProps: {
       attributes: {
         class: 'letter-body-tiptap',
-        style: `outline:none; font-family:Arial,sans-serif; font-size:11pt; line-height:1.5; min-height:100%; padding:${20 * MM_TO_PX}px ${25 * MM_TO_PX}px;`,
+        style: `outline:none; font-family:${LETTER_STYLE.fontFamily},sans-serif; font-size:${LETTER_STYLE.fontSizePt}pt; line-height:${LETTER_STYLE.lineHeight}; min-height:${PAGE_H}px; padding:${PADDING_V}px ${LETTER_STYLE.paddingHorizontalMm * MM_TO_PX}px;`,
       },
     },
   })
@@ -109,9 +150,12 @@ export default function LetterEditorPage() {
       const tpl = templateRef.current
       if (!tpl) return
       if (saveTimer.current) clearTimeout(saveTimer.current)
+      setIsSaving(true)
       saveTimer.current = setTimeout(() => {
         updateLetterTemplate(tpl.id, tpl.name, tpl.description, html, '[]', '{}')
           .catch(() => toast.error('Automatisches Speichern fehlgeschlagen.'))
+          // A newer edit has its own save pending.
+          .finally(() => { if (htmlRef.current === html) setIsSaving(false) })
       }, 500)
     }
     editor.on('update', handler)
@@ -134,18 +178,15 @@ export default function LetterEditorPage() {
     if (id) localStorage.removeItem(`letter-zoom-${id}`)
   }, [id])
 
-  const pageW = format.width * MM_TO_PX
-  const pageH = format.height * MM_TO_PX
-
+  // Fit to the width, as a word processor does: fitting the whole page makes the text too small to write.
   const computeFitZoom = useCallback(() => {
     const el = containerRef.current
     if (!el) return null
     const pad = 38
     const availW = el.clientWidth - 2 * pad
-    const availH = el.clientHeight - 2 * pad
-    if (availW <= 0 || availH <= 0) return null
-    return Math.min(availW / pageW, availH / pageH) * 100
-  }, [pageW, pageH])
+    if (availW <= 0) return null
+    return Math.min((availW / PAGE_W) * 100, FIT_MAX_ZOOM)
+  }, [])
 
   useEffect(() => {
     const el = containerRef.current
@@ -172,10 +213,23 @@ export default function LetterEditorPage() {
     return () => el.removeEventListener('wheel', handler)
   }, [zoom, handleManualZoom])
 
+  // Follow the height of the letter as text is added or removed.
+  const isReady = !!template && !!editor
+  useEffect(() => {
+    const page = pageRef.current
+    if (!page || !isReady) return
+    const update = () => setContentH(Math.max(PAGE_H, page.offsetHeight))
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(page)
+    return () => observer.disconnect()
+  }, [isReady])
+
   if (!template || !editor) return null
 
-  const scaledW = pageW * scale
-  const scaledH = pageH * scale
+  // The print fills one page's text area after the other; the editor shows the letter in one piece.
+  const pageCount = Math.max(1, Math.ceil((contentH - 2 * PADDING_V - 1) / PAGE_TEXT_H))
+  const pageBreaks = Array.from({ length: pageCount - 1 }, (_, i) => PADDING_V + (i + 1) * PAGE_TEXT_H)
 
   return (
     <div className="fixed inset-0 top-[var(--header-height)] z-30 flex flex-col bg-background">
@@ -185,7 +239,13 @@ export default function LetterEditorPage() {
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <span className="text-sm font-medium truncate">{template.name}</span>
-        <span className="text-xs text-muted-foreground shrink-0">{format.name} — {format.width}×{format.height}mm</span>
+        <span className="text-xs text-muted-foreground shrink-0">{format.name}</span>
+        {pageCount > 1 && (
+          <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-400" title={t.mehrseitigHinweis}>
+            {pageCount} {t.seiten}
+          </span>
+        )}
+        <span className="text-xs text-muted-foreground/70 shrink-0" aria-live="polite">{isSaving ? t.speichert : t.speichern}</span>
 
         <div className="ml-auto flex items-center gap-1 shrink-0">
           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleManualZoom(Math.max(25, zoom - 25))} title="Verkleinern">
@@ -198,6 +258,10 @@ export default function LetterEditorPage() {
           <span className="text-xs w-8 text-right tabular-nums">{zoom}%</span>
           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleFitZoom} title="Einpassen">
             <Maximize2 className="h-4 w-4" />
+          </Button>
+          <div className="w-px h-5 bg-border mx-1" />
+          <Button variant={showGuides ? 'default' : 'ghost'} size="icon" className="h-8 w-8" onClick={() => setShowGuides((v) => !v)} title={t.hilfslinien}>
+            {showGuides ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </Button>
           <div className="w-px h-5 bg-border mx-1" />
           <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => { setPrintHtml(htmlRef.current); setShowPrintDialog(true) }} title={t.drucken}>
@@ -214,21 +278,30 @@ export default function LetterEditorPage() {
         <div
           className="bg-white shadow-lg border border-border"
           style={{
-            width: scaledW,
-            height: scaledH,
+            width: PAGE_W * scale,
+            height: contentH * scale,
             overflow: 'hidden',
             flexShrink: 0,
           }}
         >
           <div
+            ref={pageRef}
+            className="relative"
             style={{
-              width: pageW,
-              height: pageH,
+              width: PAGE_W,
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
             }}
           >
-            <EditorContent editor={editor} className="h-full [&_.tiptap]:h-full [&_.tiptap]:p-0" />
+            <EditorContent editor={editor} />
+            {showGuides && <PageGuides />}
+            {pageBreaks.map((y) => (
+              // The label stays in the right margin, clear of the text.
+              <div key={y} className="pointer-events-none absolute inset-x-0 flex items-center gap-2 pr-2" style={{ top: y, transform: 'translateY(-50%)' }}>
+                <span className="h-px flex-1 border-t border-dashed border-amber-500" />
+                <span className="text-[10px] leading-none text-amber-600">{t.seitenende}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>

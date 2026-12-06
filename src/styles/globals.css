@@ -262,6 +262,45 @@
   color: oklch(0.80 0.08 250);
 }
 
+/* Letter editor typography: same values as LETTER_STYLE in src/lib/letter-renderer.ts,
+   so the editor, the print preview and the printed PDF agree. */
+/* The page is white paper in both themes. */
+.letter-body-tiptap {
+  color: black;
+  caret-color: black;
+}
+
+.dark :is(.letter-body-tiptap, .letter-page) .placeholder-chip {
+  background: oklch(0.93 0.05 250);
+  color: oklch(0.35 0.1 250);
+}
+
+/* ProseMirror puts an empty <img> next to a placeholder at the edge of a line so the cursor
+   can sit there. Tailwind's reset makes images blocks, which gave every such line a second,
+   empty line that is not printed. */
+.letter-body-tiptap img.ProseMirror-separator {
+  display: inline !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+}
+
+.letter-body-tiptap :is(ul, ol) {
+  margin-left: 1.5em;
+}
+
+.letter-body-tiptap ul { list-style: disc; }
+.letter-body-tiptap ol { list-style: decimal; }
+
+.letter-body-tiptap :is(h1, h2, h3) {
+  font-weight: bold;
+}
+
+.letter-body-tiptap h1 { font-size: 18pt; }
+.letter-body-tiptap h2 { font-size: 14pt; }
+.letter-body-tiptap h3 { font-size: 12pt; }
+
 /* Letter editor tiptap placeholder */
 .letter-body-tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);

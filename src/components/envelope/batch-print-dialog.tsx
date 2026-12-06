@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Loader2, Printer, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { writeFile, BaseDirectory } from '@tauri-apps/plugin-fs'
@@ -9,13 +9,16 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { ENVELOPE_FORMATS, type EnvelopeFormat } from '@/lib/envelope-formats'
+import { PaperPreview } from '@/components/print/paper-preview'
+import { PrinterFields } from '@/components/print/printer-fields'
+import { ENVELOPE_FORMATS } from '@/lib/envelope-formats'
 import { validateTemplate, type ValidationIssue } from '@/lib/envelope-validation'
 import { ensureFontsForElements } from '@/lib/font-loader'
 import { uiDe } from '@/lib/i18n_de'
 import { coupleNote } from '@/lib/placeholders'
 import { cn } from '@/lib/utils'
 import { usePersistedState } from '@/lib/use-persisted-state'
+import { usePrinter } from '@/lib/use-printer'
 import { renderSinglePreviewHtml } from '@/lib/envelope-renderer'
 import { generateEnvelopePdf, type EnvelopeRotation } from '@/lib/envelope-pdf'
 import {
@@ -23,11 +26,7 @@ import {
   getEnvelopeTemplate,
   getLists,
   getContactsForEnvelopeExport,
-  listPrinters,
-  getPrinterOptions,
   printEnvelopePdf,
-  type PrinterInfo,
-  type PrinterOptions,
   type EnvelopeTemplateSummary,
   type EnvelopeContact,
   type TemplateElement,
@@ -44,21 +43,10 @@ type Props = {
 }
 
 /** Per-printer choices, remembered because feed direction and tray differ by device. */
-type PrinterPrefs = {
-  printer: string
-  perPrinter: Record<string, { inputSlot?: string; rotation?: 90 | 270 }>
-}
+type EnvelopePrinterPrefs = { inputSlot?: string; rotation?: 90 | 270 }
 
 /** Trays that usually take envelopes, in order of preference. */
 const ENVELOPE_SLOTS = ['manual', 'by-pass-tray', 'multi-purpose', 'bypass']
-
-function slotLabel(slot: string, t: typeof uiDe.umschlaege): string {
-  if (slot === 'auto') return t.fachAuto
-  if (slot === 'manual') return t.fachManuell
-  if (slot === 'by-pass-tray' || slot === 'multi-purpose' || slot === 'bypass') return t.fachMehrzweck
-  const tray = /^tray-(\d+)$/.exec(slot)
-  return tray ? `${t.fach} ${tray[1]}` : slot
-}
 
 /**
  * Small picture of the envelope as it lies in the tray: short edge leading (arrow),
@@ -81,57 +69,8 @@ function FeedDiagram({ rotation }: { rotation: 90 | 270 }) {
   )
 }
 
-/** CSS pixels per millimetre (96 dpi), the size the preview HTML is laid out at. */
-const PX_PER_MM = 96 / 25.4
-
-/** Tallest the envelope is drawn on the stage, in px; wide formats are limited by the stage width instead. */
-const PREVIEW_MAX_HEIGHT = 300
-
-/** The whole envelope, scaled to fit, lying on the stage as a piece of paper. */
-function EnvelopePreview({ elements, format, contact }: { elements: TemplateElement[]; format: EnvelopeFormat; contact: EnvelopeContact }) {
-  const frameRef = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(0)
-  const grainId = useId()
-
-  useEffect(() => {
-    const frame = frameRef.current
-    if (!frame) return
-    const update = () => setScale(frame.clientWidth / (format.width * PX_PER_MM))
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(frame)
-    return () => observer.disconnect()
-  }, [format.width])
-
-  return (
-    <div
-      ref={frameRef}
-      className="relative overflow-hidden rounded-[2px] bg-white"
-      style={{
-        aspectRatio: `${format.width}/${format.height}`,
-        width: `min(100%, ${Math.round(PREVIEW_MAX_HEIGHT * format.width / format.height)}px)`,
-        // Paper edge, contact shadow, soft drop shadow.
-        boxShadow: '0 0 0 1px rgba(0,0,0,0.05), 0 1.5px 0 0 #d9d7d2, 0 3px 0 0 rgba(0,0,0,0.18), 0 14px 22px -8px rgba(0,0,0,0.35), 0 34px 50px -18px rgba(0,0,0,0.40)',
-      }}
-    >
-      {/* Absolutely positioned: the unscaled layout is full size in mm and must not widen the dialog. */}
-      <div
-        className="absolute left-0 top-0"
-        style={{ transform: `scale(${scale})`, transformOrigin: 'top left', visibility: scale > 0 ? 'visible' : 'hidden' }}
-        dangerouslySetInnerHTML={{ __html: renderSinglePreviewHtml(elements, format, contact) }}
-      />
-      {/* Paper: warm off-white tint and a fine grain, multiplied over the print. */}
-      <svg className="pointer-events-none absolute inset-0 h-full w-full mix-blend-multiply" aria-hidden="true">
-        <filter id={grainId} x="0" y="0" width="100%" height="100%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" />
-          <feColorMatrix values="0 0 0 0 0.45  0 0 0 0 0.42  0 0 0 0 0.38  0 0 0 0.16 0" />
-        </filter>
-        <rect width="100%" height="100%" fill="#fbf9f4" />
-        <rect width="100%" height="100%" filter={`url(#${grainId})`} />
-      </svg>
-    </div>
-  )
-}
+/** Tallest the envelope is drawn on the stage; wide formats are limited by the stage width instead. */
+const PREVIEW_MAX_HEIGHT = '300px'
 
 export function BatchPrintDialog({ open, onOpenChange, preselectedTemplateId, currentElements, currentFormatId }: Props) {
   const t = uiDe.umschlaege
@@ -145,49 +84,15 @@ export function BatchPrintDialog({ open, onOpenChange, preselectedTemplateId, cu
   const [previewIndex, setPreviewIndex] = useState(0)
   const [isPrinting, setIsPrinting] = useState(false)
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([])
-  const [printers, setPrinters] = useState<PrinterInfo[]>([])
-  const [printerOptions, setPrinterOptions] = useState<PrinterOptions | null>(null)
-  const [prefs, setPrefs] = usePersistedState<PrinterPrefs>('adressmanager.envelope.printer', { printer: '', perPrinter: {} })
+  const { printers, printer, selectPrinter, inputSlots, inputSlot, printerPrefs, updatePrinterPrefs } =
+    usePrinter<EnvelopePrinterPrefs>(open, 'adressmanager.envelope.printer', ENVELOPE_SLOTS)
+  const rotation: 90 | 270 = printerPrefs.rotation ?? 90
 
   useEffect(() => {
     if (!open) return
     getEnvelopeTemplates().then(setTemplates).catch(() => {})
     getLists().then(setLists).catch(() => {})
-    listPrinters().then(setPrinters).catch(() => setPrinters([]))
   }, [open])
-
-  // Remembered printer if it still exists, otherwise the system default.
-  const printer = printers.find(p => p.name === prefs.printer)?.name
-    ?? printers.find(p => p.isDefault)?.name
-    ?? printers[0]?.name
-    ?? ''
-
-  useEffect(() => {
-    setPrinterOptions(null)
-    if (!printer) return
-    let cancelled = false
-    getPrinterOptions(printer)
-      .then(o => { if (!cancelled) setPrinterOptions(o) })
-      .catch(() => { if (!cancelled) setPrinterOptions({ inputSlots: [], defaultInputSlot: null }) })
-    return () => { cancelled = true }
-  }, [printer])
-
-  const printerPrefs = prefs.perPrinter[printer] ?? {}
-  const rotation: 90 | 270 = printerPrefs.rotation ?? 90
-  const inputSlots = printerOptions?.inputSlots ?? []
-  const inputSlot = (printerPrefs.inputSlot && inputSlots.includes(printerPrefs.inputSlot) ? printerPrefs.inputSlot : undefined)
-    ?? ENVELOPE_SLOTS.find(s => inputSlots.includes(s))
-    ?? printerOptions?.defaultInputSlot
-    ?? inputSlots[0]
-    ?? ''
-
-  const updatePrinterPrefs = (patch: { inputSlot?: string; rotation?: 90 | 270 }) => {
-    if (!printer) return
-    setPrefs(prev => ({
-      ...prev,
-      perPrinter: { ...prev.perPrinter, [printer]: { ...prev.perPrinter[printer], ...patch } },
-    }))
-  }
 
   useEffect(() => {
     if (preselectedTemplateId && open) setSelectedTemplateId(preselectedTemplateId)
@@ -255,7 +160,7 @@ export function BatchPrintDialog({ open, onOpenChange, preselectedTemplateId, cu
       const longMm = Math.max(format.width, format.height)
       const media = await printEnvelopePdf(fileName, printer, shortMm, longMm, inputSlot || null)
       toast.dismiss(loadingId)
-      toast.success(`${t.druckauftragGesendet} (${printer.replace(/_/g, ' ')}, ${media})`)
+      toast.success(`${uiDe.drucken.druckauftragGesendet} (${printer.replace(/_/g, ' ')}, ${media})`)
     } catch (err) {
       toast.dismiss(loadingId)
       console.error('Envelope printing failed:', err)
@@ -309,7 +214,12 @@ export function BatchPrintDialog({ open, onOpenChange, preselectedTemplateId, cu
             {currentContact ? (
               <>
                 <div className="flex min-h-56 min-w-0 flex-1 items-center justify-center px-8 py-10">
-                  <EnvelopePreview elements={elements} format={format} contact={currentContact} />
+                  <PaperPreview
+                    html={renderSinglePreviewHtml(elements, format, currentContact)}
+                    widthMm={format.width}
+                    heightMm={format.height}
+                    maxHeight={PREVIEW_MAX_HEIGHT}
+                  />
                 </div>
                 <div className="flex items-center justify-between gap-4 px-6 pb-4 text-sm">
                   <span>
@@ -382,35 +292,14 @@ export function BatchPrintDialog({ open, onOpenChange, preselectedTemplateId, cu
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label>{t.drucker}</Label>
-                {printers.length === 0 ? (
-                  <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">{t.keinDrucker}</p>
-                ) : (
-                  <Select value={printer} onValueChange={(v) => setPrefs(prev => ({ ...prev, printer: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {printers.map(p => (
-                        <SelectItem key={p.name} value={p.name}>{p.name.replace(/_/g, ' ')}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-
-              {printer && inputSlots.length > 0 && (
-                <div className="space-y-2">
-                  <Label>{t.papierfach}</Label>
-                  <Select value={inputSlot} onValueChange={(v) => updatePrinterPrefs({ inputSlot: v })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {inputSlots.map(s => (
-                        <SelectItem key={s} value={s}>{slotLabel(s, t)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
+              <PrinterFields
+                printers={printers}
+                printer={printer}
+                onPrinterChange={selectPrinter}
+                inputSlots={inputSlots}
+                inputSlot={inputSlot}
+                onInputSlotChange={(v) => updatePrinterPrefs({ inputSlot: v })}
+              />
 
               {printer && (
                 <div className="space-y-2">
@@ -473,7 +362,7 @@ export function BatchPrintDialog({ open, onOpenChange, preselectedTemplateId, cu
                 </Button>
                 <Button variant="ghost" onClick={handleOpenPdf} disabled={!canExport} className="gap-2">
                   <FileText className="h-4 w-4" />
-                  {t.pdfOeffnen}
+                  {uiDe.drucken.pdfOeffnen}
                 </Button>
               </div>
             </div>

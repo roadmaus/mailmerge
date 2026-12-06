@@ -27,9 +27,20 @@ const NAME_CHIP = `<span[^>]*data-placeholder="(?:${NAME_KEY_PATTERN})"[^>]*>[^<
 /** Name chips standing next to each other form one name, so a couple reads "Anna Müller und Jörg Schmidt". */
 const NAME_CHIP_RUN = new RegExp(`${NAME_CHIP}(?:(?:\\s|&nbsp;)*${NAME_CHIP})*`, 'g')
 
-/** Replace all <span data-placeholder="field"> chips with resolved text */
+const INLINE_TAG = '<\\/?(?:strong|b|em|i|u|s|span)(?:\\s[^>]*)?>'
+/** A paragraph left with no text at all, only (possibly) inline formatting tags. */
+const EMPTIED_PARAGRAPH = new RegExp(`<p(?:\\s[^>]*)?>(?:\\s|${INLINE_TAG})*<\\/p>\\n?`, 'g')
+
+/**
+ * Replace all <span data-placeholder="field"> chips with resolved text.
+ *
+ * A line that only held placeholders and comes out empty (no organisation, say) is dropped,
+ * so the address block closes up. Blank lines typed into the template are kept.
+ */
 export function resolveChipsInHtml(html: string, contact: EnvelopeContact): string {
   return html
+    // Tiptap writes a blank line as <p></p>; mark it so it survives the clean-up below.
+    .replace(EMPTIED_PARAGRAPH, (p) => p.replace(/<\/p>/, '<br></p>'))
     .replace(NAME_CHIP_RUN, (run) => {
       const keys = [...run.matchAll(/data-placeholder="([^"]*)"/g)].map((m) => m[1])
       return escapeHtml(resolveNameRun(keys, contact))
@@ -38,63 +49,57 @@ export function resolveChipsInHtml(html: string, contact: EnvelopeContact): stri
       /<span[^>]*data-placeholder="([^"]*)"[^>]*>[^<]*<\/span>/g,
       (_match, field: string) => escapeHtml(resolveField(field, contact)),
     )
+    .replace(EMPTIED_PARAGRAPH, '')
 }
 
-/** Render full print document with one letter per contact */
-export function renderLetterToHtml(
-  templateHtml: string,
-  contacts: EnvelopeContact[],
-): string {
-  const w = LETTER_FORMAT.width
-  const h = LETTER_FORMAT.height
+/**
+ * Page geometry and typography of a letter, shared by the editor, the print preview and
+ * the PDF (`letter-pdf.tsx`). The editor's counterpart of the CSS below is
+ * `.letter-body-tiptap` in globals.css; keep the three in step.
+ */
+export const LETTER_STYLE = {
+  paddingVerticalMm: 20,
+  paddingHorizontalMm: 25,
+  fontFamily: 'Arial',
+  fontSizePt: 11,
+  lineHeight: 1.5,
+  headingSizePt: { h1: 18, h2: 14, h3: 12 },
+  listIndentEm: 1.5,
+} as const
 
-  const pages = contacts.map((contact) => {
-    const resolved = resolveChipsInHtml(templateHtml, contact)
-    return `<div class="letter">${resolved}</div>`
-  }).join('\n')
+const LETTER_PREVIEW_CSS = `
+.letter-page {
+  box-sizing: border-box;
+  width: ${LETTER_FORMAT.width}mm;
+  height: ${LETTER_FORMAT.height}mm;
+  padding: ${LETTER_STYLE.paddingVerticalMm}mm ${LETTER_STYLE.paddingHorizontalMm}mm;
+  overflow: hidden;
+  background: white;
+  color: black;
+  font-family: ${LETTER_STYLE.fontFamily}, sans-serif;
+  font-size: ${LETTER_STYLE.fontSizePt}pt;
+  line-height: ${LETTER_STYLE.lineHeight};
+}
+.letter-page :is(p, h1, h2, h3, ul, ol) { margin: 0; padding: 0; }
+.letter-page p:empty::before { content: "\\00a0"; }
+.letter-page :is(ul, ol) { margin-left: ${LETTER_STYLE.listIndentEm}em; }
+.letter-page ul { list-style: disc; }
+.letter-page ol { list-style: decimal; }
+.letter-page :is(h1, h2, h3) { font-weight: bold; }
+.letter-page h1 { font-size: ${LETTER_STYLE.headingSizePt.h1}pt; }
+.letter-page h2 { font-size: ${LETTER_STYLE.headingSizePt.h2}pt; }
+.letter-page h3 { font-size: ${LETTER_STYLE.headingSizePt.h3}pt; }
+`
 
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>Briefe drucken</title>
-<style>
-  @page { size: ${w}mm ${h}mm; margin: 0; }
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { margin: 0; padding: 0; }
-  .letter {
-    width: ${w}mm;
-    min-height: ${h}mm;
-    padding: 20mm 25mm;
-    overflow: hidden;
-    page-break-after: always;
-    position: relative;
-    font-family: Arial, sans-serif;
-    font-size: 11pt;
-    line-height: 1.5;
-  }
-  .letter:last-child { page-break-after: auto; }
-  .letter p { margin: 0 0 0.1em 0; }
-  .letter ul, .letter ol { margin: 0 0 0.5em 1.5em; }
-  .letter h1 { font-size: 18pt; margin: 0 0 0.3em 0; }
-  .letter h2 { font-size: 14pt; margin: 0 0 0.3em 0; }
-  .letter h3 { font-size: 12pt; margin: 0 0 0.3em 0; }
-  .placeholder-chip { /* hide chip styling in print */ }
-  @media screen {
-    body { background: #e5e5e5; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px; }
-    .letter { background: white; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
-  }
-</style>
-</head>
-<body>${pages}</body>
-</html>`
+/** Letter HTML laid out on its (first) page at full size. Placeholder chips are left as they are. */
+export function renderLetterPageHtml(html: string): string {
+  return `<style>${LETTER_PREVIEW_CSS}</style><div class="letter-page">${html}</div>`
 }
 
-/** Single letter preview for the print dialog */
+/** One recipient's letter (its first page) at full size, for the print dialog's preview. */
 export function renderSingleLetterPreviewHtml(
   templateHtml: string,
   contact: EnvelopeContact,
 ): string {
-  const resolved = resolveChipsInHtml(templateHtml, contact)
-  return `<div style="width:${LETTER_FORMAT.width}mm;min-height:${LETTER_FORMAT.height}mm;padding:20mm 25mm;background:white;font-family:Arial,sans-serif;font-size:11pt;line-height:1.5">${resolved}</div>`
+  return renderLetterPageHtml(resolveChipsInHtml(templateHtml, contact))
 }
