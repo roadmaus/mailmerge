@@ -1,0 +1,65 @@
+name: Release
+
+# Build, sign, notarize, and publish a new release whenever a version tag is pushed.
+# The release is created as a DRAFT — the updater endpoint
+# (releases/latest/download/latest.json) only resolves to a *published* release,
+# so publishing the draft is the deliberate "go live" step for auto-updates.
+#
+# Release flow:
+#   1. Bump "version" in src-tauri/tauri.conf.json (e.g. 0.1.0 -> 0.2.0).
+#   2. Commit, then: git tag v0.2.0 && git push origin v0.2.0
+#   3. Wait for this workflow, then review & publish the draft release on GitHub.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build, sign & publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Updater signing (required for auto-update to be accepted by clients)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Apple code signing + notarization (required so macOS Gatekeeper
+          # accepts the relaunched, auto-updated app)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Mail Merge ${{ github.ref_name }}'
+          releaseBody: 'Automatisch erstellte Veröffentlichung. Änderungen siehe unten.'
+          releaseDraft: true
+          prerelease: false
+          args: --target universal-apple-darwin
