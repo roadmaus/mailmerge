@@ -39,7 +39,7 @@ Set these in the repo (Settings → Secrets and variables → Actions):
 | Secret | Value |
 | --- | --- |
 | `TAURI_SIGNING_PRIVATE_KEY` | Contents of `~/.tauri/mailmerge.key` |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Empty (key was generated without a password) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The password chosen when the key was generated (the key is password-protected) |
 | `APPLE_CERTIFICATE` | Base64 of the Developer ID Application `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | Password for that `.p12` |
 | `APPLE_SIGNING_IDENTITY` | e.g. `Developer ID Application: Name (TEAMID)` |

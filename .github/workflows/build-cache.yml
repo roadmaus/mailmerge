@@ -1,0 +1,60 @@
+name: Build cache
+
+# Keeps a compiled copy of the Rust dependencies for release builds.
+#
+# Release builds run on tags, and GitHub only lets a tag build restore caches
+# that were saved on the default branch. So this workflow does the same
+# compile as the release (both Mac architectures, release mode) on main and
+# saves the result; the release workflow restores it and compiles only the app
+# itself. Nothing is signed or published here, and no secrets are used.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/Cargo.toml'
+      - '.github/workflows/build-cache.yml'
+  # GitHub deletes caches that have not been used for 7 days. Releases are
+  # rarer than that, so a run every 5 days keeps the cache alive, and picks
+  # up new stable Rust versions, which invalidate it.
+  schedule:
+    - cron: '0 4 */5 * *'
+  workflow_dispatch:
+
+concurrency:
+  group: build-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      # shared-key must match the release workflow so both use the same cache.
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          shared-key: release-universal
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # The same build the release runs, through the Tauri CLI so compiler
+      # settings match, but without bundling, signing or notarizing.
+      - name: Compile for both architectures
+        run: npm run tauri build -- --target universal-apple-darwin --no-bundle

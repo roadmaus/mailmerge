@@ -33,10 +33,15 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
+      # Restores the dependencies compiled on main by the "Build cache"
+      # workflow (same shared-key). A cache saved from a tag could not be used
+      # by any other tag, so this job only restores and never saves.
       - name: Cache cargo
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
+          shared-key: release-universal
+          save-if: false
 
       - name: Install frontend dependencies
         run: npm ci
