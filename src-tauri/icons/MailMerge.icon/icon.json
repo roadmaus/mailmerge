@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "extended-srgb:0.86275,0.47843,0.33333,1.00000",
-          "extended-srgb:0.69804,0.30588,0.17255,1.00000"
+          "extended-srgb:0.95686,0.28235,0.17255,1.00000",
+          "extended-srgb:0.81961,0.14510,0.06275,1.00000"
         ],
         "orientation": {
           "start": {
@@ -22,8 +22,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "extended-srgb:0.29020,0.27059,0.20392,1.00000",
-          "extended-srgb:0.15686,0.14510,0.10588,1.00000"
+          "extended-srgb:0.22745,0.07843,0.06275,1.00000",
+          "extended-srgb:0.10196,0.04314,0.03922,1.00000"
         ],
         "orientation": {
           "start": {
@@ -42,103 +42,84 @@
     {
       "layers": [
         {
-          "name": "front",
-          "image-name": "front.svg",
+          "name": "flap",
+          "image-name": "flap.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+                "solid": "extended-srgb:0.07843,0.06667,0.05882,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+                "solid": "extended-srgb:1.00000,0.32157,0.21961,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-srgb:0.60392,0.60392,0.60392,1.00000"
               }
             }
           ]
         }
       ],
+      "lighting": "individual",
+      "specular": true,
       "shadow": {
         "kind": "neutral",
         "opacity": 0.5
       },
-      "specular": false,
-      "lighting": "individual",
       "translucency": {
         "enabled": true,
-        "value": 0.25
+        "value": 0.6
       },
-      "blur-material": 0.4
+      "blur-material": 0.1,
+      "refractivity": {
+        "enabled": true,
+        "strength": 0.85,
+        "depth": 0.7
+      }
     },
     {
       "layers": [
         {
-          "name": "middle",
-          "image-name": "middle.svg",
+          "name": "stems",
+          "image-name": "stems.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+                "solid": "extended-srgb:1.00000,0.95686,0.87843,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "extended-srgb:0.87843,0.54118,0.41176,1.00000"
+                "solid": "extended-srgb:1.00000,0.95686,0.87843,1.00000"
               }
             }
-          ],
-          "opacity": 0.45
+          ]
         }
       ],
+      "lighting": "individual",
+      "specular": true,
       "shadow": {
         "kind": "neutral",
         "opacity": 0.5
       },
-      "specular": false,
-      "lighting": "individual",
       "translucency": {
         "enabled": true,
-        "value": 0.7
+        "value": 0.15
       },
-      "blur-material": 0.2
-    },
-    {
-      "layers": [
-        {
-          "name": "back",
-          "image-name": "back.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "extended-srgb:0.78824,0.39216,0.25882,1.00000"
-              }
-            }
-          ],
-          "opacity": 0.25
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
-      "specular": false,
-      "lighting": "individual",
-      "translucency": {
+      "blur-material": 0.2,
+      "refractivity": {
         "enabled": true,
-        "value": 0.8
-      },
-      "blur-material": 0.2
+        "strength": 0.3,
+        "depth": 0.3
+      }
     }
   ],
   "supported-platforms": {
