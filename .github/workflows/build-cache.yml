@@ -4,7 +4,7 @@ name: Build cache
 #
 # Release builds run on tags, and GitHub only lets a tag build restore caches
 # that were saved on the default branch. So this workflow does the same
-# compile as the release (both Mac architectures, release mode) on main and
+# compile as the release (Apple Silicon, release mode) on main and
 # saves the result; the release workflow restores it and compiles only the app
 # itself. Nothing is signed or published here, and no secrets are used.
 
@@ -28,11 +28,15 @@ concurrency:
 
 jobs:
   warm:
-    runs-on: macos-latest
+    runs-on: xcode-27
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+
+      # The app icon uses refraction, which only Xcode 27 compiles in.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -42,19 +46,19 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
 
       # shared-key must match the release workflow so both use the same cache.
       - name: Cache cargo
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-          shared-key: release-universal
+          shared-key: release-aarch64
 
       - name: Install frontend dependencies
         run: npm ci
 
       # The same build the release runs, through the Tauri CLI so compiler
       # settings match, but without bundling, signing or notarizing.
-      - name: Compile for both architectures
-        run: npm run tauri build -- --target universal-apple-darwin --no-bundle
+      - name: Compile for Apple Silicon
+        run: npm run tauri build -- --target aarch64-apple-darwin --no-bundle

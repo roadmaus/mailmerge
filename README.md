@@ -39,10 +39,10 @@ mehr in drei Tabellen und einem Newsletter-Dienst gleichzeitig pflegen wollte.
 
 ## Installation
 
-Mail Merge läuft auf macOS (Apple Silicon und Intel).
+Mail Merge läuft auf macOS (nur Apple Silicon).
 
 1. Auf der [Releases-Seite](https://github.com/roadmaus/mailmerge/releases/latest)
-   die Datei `Mail.Merge_…_universal.dmg` herunterladen.
+   die Datei `Mail.Merge_…_aarch64.dmg` herunterladen.
 2. Die Datei öffnen und „Mail Merge“ in den Ordner „Programme“ ziehen.
 3. Die App starten.
 

@@ -17,11 +17,15 @@ on:
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: xcode-27
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
+      # The app icon uses refraction, which only Xcode 27 compiles in.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -31,7 +35,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
 
       # Restores the dependencies compiled on main by the "Build cache"
       # workflow (same shared-key). A cache saved from a tag could not be used
@@ -40,7 +44,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-          shared-key: release-universal
+          shared-key: release-aarch64
           save-if: false
 
       - name: Install frontend dependencies
@@ -67,4 +71,4 @@ jobs:
           releaseBody: 'Automatisch erstellte Veröffentlichung. Änderungen siehe unten.'
           releaseDraft: true
           prerelease: false
-          args: --target universal-apple-darwin
+          args: --target aarch64-apple-darwin
