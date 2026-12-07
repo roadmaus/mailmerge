@@ -71,4 +71,34 @@ jobs:
           releaseBody: 'Automatisch erstellte Veröffentlichung. Änderungen siehe unten.'
           releaseDraft: true
           prerelease: false
-          args: --target aarch64-apple-darwin
+          args: --target aarch64-apple-darwin --bundles app
+
+      # Tauri's own disk image script uses "hdiutil create", which fails on
+      # macOS 27, so the .dmg is built here and added to the draft release.
+      # The app inside is already signed and notarized by the step above.
+      - name: Build and upload disk image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          stage="$RUNNER_TEMP/dmg"
+          dmg="$RUNNER_TEMP/Mail.Merge_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          mkdir -p "$stage"
+          ditto "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Mail Merge.app" "$stage/Mail Merge.app"
+          ln -s /Applications "$stage/Applications"
+          diskutil image create from --format UDZO --volumeName "Mail Merge" "$stage" "$dmg"
+
+          keychain="$RUNNER_TEMP/dmg.keychain-db"
+          password="$(uuidgen)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          codesign --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$dmg"
+          security delete-keychain "$keychain"
+          rm "$RUNNER_TEMP/cert.p12"
+
+          gh release upload "$GITHUB_REF_NAME" "$dmg"
